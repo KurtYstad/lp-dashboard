@@ -285,6 +285,60 @@ Positionsimport alle fünf Minuten vor. Die tatsächliche Ausführung hängt dav
 ab, welche Timer oder sonstige Zeitplanung auf dem jeweiligen System aktiviert
 ist.
 
+### Echtzeit-Benachrichtigungen für Pool-Trades
+
+`monitor/monitor.py` überwacht die in `monitor/pools` eingetragenen Uniswap-
+Pools und sendet bei einem Swap eine Telegram-Nachricht mit beiden Tokenmengen
+und dem USD-Gegenwert. Die Konfiguration verwendet dieselbe
+`telegram-send`-Datei unter `monitor/telegram.conf`; den RPC-Key liest das
+Script aus `monitor/.env` oder der Projekt-`.env`. Standardmäßig fragt es neue
+Blöcke alle 60 Sekunden ab. Bereits vor dem Start ausgeführte Trades werden
+nicht nachträglich gemeldet.
+
+Ein Eintrag pro Zeile hat das Format
+`uniswap:blockchain:version:pool-adresse`, zum Beispiel:
+
+```text
+uniswap:ethereum:v3:0x...
+uniswap:ethereum:v4:0x...
+```
+
+V2, V3 und V4 werden unterstützt. Bei V4 ist der letzte Wert die Pool-ID
+(32 Bytes); das Script löst die Tokenadressen über DexScreener auf. Weitere
+Protokolle können über eigene Handler ergänzt werden.
+Zum Starten im Projektverzeichnis:
+
+```sh
+python3 monitor/monitor.py
+```
+
+Bei der Installation mit `install.sh` kann der Pool-Monitor separat als
+systemd-Dienst ausgewählt werden. Er lässt sich auch nachträglich installieren
+und aktivieren:
+
+```sh
+sudo ./install-systemd.sh --pool-monitor
+```
+
+Dafür müssen `monitor/pools`, `monitor/telegram.conf` und die RPC-Zugangsdaten
+bereits eingerichtet sein. Um den installierten Dienst später erneut zu
+aktivieren oder zu deaktivieren:
+
+```sh
+sudo systemctl enable --now lp-dashboard-pool-monitor.service
+sudo systemctl disable --now lp-dashboard-pool-monitor.service
+```
+
+Status und Protokoll lassen sich so prüfen:
+
+```sh
+sudo systemctl status lp-dashboard-pool-monitor.service
+sudo journalctl -u lp-dashboard-pool-monitor.service --since today
+```
+
+Deaktivieren stoppt den Dienst und verhindert seinen Start beim Systemstart;
+die Unit-Datei bleibt installiert.
+
 ## Kursdaten und Datenhinweise
 
 Für EVM-Netzwerke werden, soweit verfügbar, Chainlink-Preisfeeds verwendet;

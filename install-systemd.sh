@@ -8,7 +8,7 @@ SERVICE_USER="${LP_DASHBOARD_USER:-${SUDO_USER:-}}"
 INSTALL_MODE="all"
 
 if (( $# > 1 )); then
-    echo "Usage: $0 [--dashboard-only]" >&2
+    echo "Usage: $0 [--dashboard-only|--pool-monitor]" >&2
     exit 2
 fi
 
@@ -18,8 +18,11 @@ case "${1:-}" in
     --dashboard-only)
         INSTALL_MODE="dashboard-only"
         ;;
+    --pool-monitor)
+        INSTALL_MODE="pool-monitor"
+        ;;
     *)
-        echo "Usage: $0 [--dashboard-only]" >&2
+        echo "Usage: $0 [--dashboard-only|--pool-monitor]" >&2
         exit 2
         ;;
 esac
@@ -49,8 +52,12 @@ if [[ ! "$PROJECT_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
     exit 1
 fi
 
-if [[ ! -x "$PROJECT_DIR/.venv/bin/python" || ! -x "$PROJECT_DIR/.venv/bin/uvicorn" ]]; then
-    echo "Python environment or Uvicorn not found under $PROJECT_DIR/.venv/bin." >&2
+if [[ ! -x "$PROJECT_DIR/.venv/bin/python" ]]; then
+    echo "Python environment not found under $PROJECT_DIR/.venv/bin." >&2
+    exit 1
+fi
+if [[ "$INSTALL_MODE" != "pool-monitor" && ! -x "$PROJECT_DIR/.venv/bin/uvicorn" ]]; then
+    echo "Uvicorn not found under $PROJECT_DIR/.venv/bin." >&2
     exit 1
 fi
 
@@ -89,7 +96,19 @@ NOTIFY_SCRIPTS=(
     notify/uniswap/total/monthly.py
 )
 
-if [[ ! -f "$SYSTEMD_SOURCE_DIR/lp-dashboard-web.service" ]]; then
+if [[ "$INSTALL_MODE" == "pool-monitor" ]]; then
+    for path in \
+        "$PROJECT_DIR/monitor/monitor.py" \
+        "$PROJECT_DIR/monitor/pools" \
+        "$PROJECT_DIR/monitor/telegram.conf" \
+        "$SYSTEMD_SOURCE_DIR/lp-dashboard-pool-monitor.service"
+    do
+        if [[ ! -s "$path" ]]; then
+            echo "Required pool-monitor file is missing or empty: $path" >&2
+            exit 1
+        fi
+    done
+elif [[ ! -f "$SYSTEMD_SOURCE_DIR/lp-dashboard-web.service" ]]; then
     echo "Unit file not found: $SYSTEMD_SOURCE_DIR/lp-dashboard-web.service" >&2
     exit 1
 fi
@@ -156,9 +175,16 @@ install_unit() {
     fi
 }
 
+if [[ "$INSTALL_MODE" == "pool-monitor" ]]; then
+    install_unit lp-dashboard-pool-monitor.service
+    systemctl daemon-reload
+    systemctl enable --now lp-dashboard-pool-monitor.service
+    echo "Installed and enabled the Uniswap pool trade monitor for $SERVICE_USER."
+    exit 0
+fi
+
 install_unit lp-dashboard-web.service
 systemctl daemon-reload
-
 systemctl enable --now lp-dashboard-web.service
 
 if [[ "$INSTALL_MODE" == "dashboard-only" ]]; then

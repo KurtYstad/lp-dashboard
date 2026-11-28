@@ -73,6 +73,29 @@ timers), use:
 sudo ./install-systemd.sh --dashboard-only
 ```
 
+The Uniswap pool trade monitor is separate from the periodic timers and can be
+installed and enabled on its own:
+
+```sh
+sudo ./install-systemd.sh --pool-monitor
+```
+
+This mode installs only `lp-dashboard-pool-monitor.service`; it does not
+install the dashboard or other timers. It requires a non-empty
+`monitor/pools`, `monitor/telegram.conf`, and the configured RPC credentials.
+To enable or disable the service later:
+
+```sh
+sudo systemctl enable --now lp-dashboard-pool-monitor.service
+sudo systemctl disable --now lp-dashboard-pool-monitor.service
+```
+
+If running as root without `SUDO_USER`, pass the project owner's account:
+
+```sh
+LP_DASHBOARD_USER=your_linux_user ./install-systemd.sh --pool-monitor
+```
+
 When invoking it from a root shell without `SUDO_USER`, specify the account
 explicitly:
 
@@ -82,7 +105,8 @@ LP_DASHBOARD_USER=your_linux_user ./install-systemd.sh
 
 Replace `your_linux_user` with the account that owns or can read the project.
 
-The installer expects `.venv/bin/python` and `.venv/bin/uvicorn` to exist.
+All modes require `.venv/bin/python`; the dashboard and full-install modes
+also require `.venv/bin/uvicorn`.
 Configure the per-script `.env`, `backup/.env`, `telegram.conf`, and
 `positions` files before the timers run. Service output is sent to journald
 rather than written to cron-style log files. The positions and database

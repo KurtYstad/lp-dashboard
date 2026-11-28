@@ -10,6 +10,7 @@ TMP_ADMIN_CNF="$(mktemp)"
 TMP_PENDING="$(mktemp)"
 DB_ADMIN_MODE=""
 INSTALL_SYSTEMD="no"
+INSTALL_POOL_MONITOR="no"
 DB_USER_VALUE=""
 DB_PASSWORD_VALUE=""
 DB_HOST_VALUE="localhost"
@@ -303,6 +304,7 @@ env_files = {
 }
 telegram_files = [
     "telegram.conf.example",
+    "monitor/telegram.conf.example",
     "notify/aero/telegram.conf.example",
     "notify/orca/telegram.conf.example",
     "notify/pancakeswap/telegram.conf.example",
@@ -403,7 +405,7 @@ PY
 
 echo "LP Dashboard - interaktive Installation"
 echo "Dieses Script richtet MariaDB, die Python-Umgebung, Konfigurationen und den Dashboard-Webdienst ein."
-echo "Die Monitoring- und Positionsimport-Timer können optional mitinstalliert werden."
+echo "Monitoring-Timer und der Pool-Trade-Dienst können optional mitinstalliert werden."
 
 if [[ "$(uname -s)" != "Linux" ]]; then
     echo "Die Installation benötigt Linux mit systemd." >&2
@@ -438,6 +440,9 @@ step "1/6: Systemdienste auswählen"
 echo "Der Dashboard-Webdienst wird unabhängig von dieser Auswahl installiert und gestartet."
 if confirm "Sollen zusätzlich die Monitoring- und Positionsimport-Timer über systemd installiert und aktiviert werden?"; then
     INSTALL_SYSTEMD="yes"
+fi
+if confirm "Soll der Uniswap-Pool-Trade-Monitor als systemd-Dienst installiert und aktiviert werden?"; then
+    INSTALL_POOL_MONITOR="yes"
 fi
 
 step "2/6: MariaDB bereitstellen"
@@ -612,6 +617,16 @@ if [[ -n "$SYSTEMD_INSTALL_MODE" ]]; then
     sudo env LP_DASHBOARD_USER="$(id -un)" "$PROJECT_DIR/install-systemd.sh" "$SYSTEMD_INSTALL_MODE"
 else
     sudo env LP_DASHBOARD_USER="$(id -un)" "$PROJECT_DIR/install-systemd.sh"
+fi
+
+if [[ "$INSTALL_POOL_MONITOR" == "yes" ]]; then
+    if [[ ! -s "$PROJECT_DIR/monitor/pools" ]]; then
+        echo "Pool-Trade-Monitor wurde nicht installiert: monitor/pools ist leer oder fehlt. Nach dem Eintragen von Pools kannst du sudo ./install-systemd.sh --pool-monitor ausführen."
+    elif grep -Eq '^monitor/telegram\.conf: (token|chat_id)$|^\.env: ALCHEMY_API_KEY$' "$TMP_PENDING"; then
+        echo "Pool-Trade-Monitor wurde wegen fehlender Telegram- oder RPC-Zugangsdaten nicht installiert."
+    else
+        sudo env LP_DASHBOARD_USER="$(id -un)" "$PROJECT_DIR/install-systemd.sh" --pool-monitor
+    fi
 fi
 
 if [[ "$INSTALL_SYSTEMD" == "no" ]]; then
