@@ -125,6 +125,66 @@ Vor der Aktivierung:
    `configtest` erfolgreich sein kann. Verwende ein starkes Passwort und
    veröffentliche den Dashboard-Port `8000` nicht direkt im Netzwerk.
 
+## Apache-VHost für Webhooks
+
+Die Beispielkonfiguration [apache-webhooks.conf](apache-webhooks.conf) richtet
+einen eigenen HTTPS-VHost für Webhook-Empfang ein. Er leitet sämtliche Pfade
+an einen lokalen Webhook-Empfänger unter `127.0.0.1:8001` weiter. Ein solcher
+Empfänger ist in diesem Schritt noch nicht enthalten; der VHost stellt später
+beispielsweise die URL `https://hooks.example.com/alchemy/arbitrum` für
+Alchemys Webhook bereit. Weitere Anwendungen können eigene Pfade verwenden und
+vom Empfänger anhand des Pfads unterschieden werden. Alternativ lassen sich
+später spezifische `ProxyPass`-Regeln für zusätzliche lokale Dienste vor der
+allgemeinen Weiterleitung ergänzen.
+
+Der VHost verwendet absichtlich keine HTTP-Basic-Authentifizierung, da
+Webhook-Anbieter diese üblicherweise nicht mitsenden. Der jeweilige Empfänger
+muss eingehende Webhooks mit dem vom Anbieter vorgesehenen Verfahren prüfen.
+Der lokale Empfänger sollte nur an `127.0.0.1` gebunden und sein Port nicht
+direkt aus dem Internet erreichbar sein.
+
+### Installation und Aktivierung
+
+1. Richte einen DNS-Namen wie `hooks.example.com` ein, der auf den Server zeigt.
+   Installiere Certbot samt Apache-Plugin und stelle ein Zertifikat aus:
+
+   ```sh
+   sudo apt install certbot python3-certbot-apache
+   sudo certbot certonly --apache -d hooks.example.com
+   ```
+
+   Wenn du einen anderen Hostnamen oder Zertifikatpfad verwendest, passe die
+   entsprechenden Werte in `apache-webhooks.conf` an. Das Beispiel erwartet
+   außerdem `/etc/letsencrypt/options-ssl-apache.conf`.
+2. Aktiviere die benötigten Apache-Module:
+
+   ```sh
+   sudo a2enmod ssl rewrite proxy proxy_http headers
+   ```
+3. Installiere die Site-Konfiguration und passe sie an:
+
+   ```sh
+   sudo install -m 0644 apache-webhooks.conf /etc/apache2/sites-available/webhooks.conf
+   sudoedit /etc/apache2/sites-available/webhooks.conf
+   ```
+
+   Ersetze `hooks.example.com` und gegebenenfalls die Zertifikatpfade. Ändere
+   `127.0.0.1:8001`, falls der lokale Webhook-Empfänger auf einem anderen Port
+   lauscht. Achte darauf, dass keine andere aktive Site denselben
+   `ServerName` beansprucht.
+4. Aktiviere die Site, prüfe die Apache-Konfiguration und lade Apache neu:
+
+   ```sh
+   sudo a2ensite webhooks
+   sudo apache2ctl configtest
+   sudo systemctl reload apache2
+   ```
+
+   `configtest` muss `Syntax OK` melden. Sobald der Webhook-Empfänger
+   eingerichtet ist, kannst du dessen öffentliche HTTPS-URL beim Anbieter
+   hinterlegen. Gib nur die benötigten Ports `80` und `443` von außen frei;
+   Port `8001` bleibt lokal.
+
 ## Dashboard
 
 Über **Neue Position** oben rechts lassen sich Positionen für die unterstützten
@@ -287,13 +347,11 @@ ist.
 
 ### Echtzeit-Benachrichtigungen für Pool-Trades
 
-`monitor/monitor.py` überwacht die in `monitor/pools` eingetragenen Uniswap-
-Pools und sendet bei einem Swap eine Telegram-Nachricht mit beiden Tokenmengen
-und dem USD-Gegenwert. Die Konfiguration verwendet dieselbe
-`telegram-send`-Datei unter `monitor/telegram.conf`; den RPC-Key liest das
-Script aus `monitor/.env` oder der Projekt-`.env`. Standardmäßig fragt es neue
-Blöcke alle 60 Sekunden ab. Bereits vor dem Start ausgeführte Trades werden
-nicht nachträglich gemeldet.
+`monitor/webhook.py` verarbeitet Alchemy-Custom-Webhooks für die Pools in
+`monitor/pools` und sendet bei einem Swap eine Telegram-Nachricht mit beiden
+Tokenmengen und dem USD-Gegenwert. Es fragt keine Blöcke periodisch ab. Für die
+Token-Metadaten führt es bei Bedarf RPC-Aufrufe aus. Die Konfiguration
+verwendet dieselbe `telegram-send`-Datei unter `monitor/telegram.conf`.
 
 Ein Eintrag pro Zeile hat das Format
 `uniswap:blockchain:version:pool-adresse`, zum Beispiel:
@@ -305,39 +363,64 @@ uniswap:ethereum:v4:0x...
 
 V2, V3 und V4 werden unterstützt. Bei V4 ist der letzte Wert die Pool-ID
 (32 Bytes); das Script löst die Tokenadressen über DexScreener auf. Weitere
-Protokolle können über eigene Handler ergänzt werden.
-Zum Starten im Projektverzeichnis:
+Protokolle können über eigene Handler ergänzt werden. Der Query-Generator
+unterstützt derzeit nur V3-Pools.
 
-```sh
-python3 monitor/monitor.py
+### Alchemy-Webhook-Empfänger
+
+Der Empfänger nimmt Alchemy-Custom-Webhooks unter `/alchemy/<chain>` entgegen.
+Der Apache-VHost leitet diese URL an `127.0.0.1:8001` weiter. Er prüft den
+`X-Alchemy-Signature`-Header mit den konfigurierten Webhook-Signierschlüsseln,
+ordnet Logs den Pools aus `monitor/pools` zu und verwendet die vorhandenen
+Uniswap-Handler für Trade-Decodierung und Telegram-Benachrichtigungen.
+
+Trage die Signing Keys aller aktiven Alchemy-Webhooks kommasepariert in die
+Projektdatei `.env` ein. Die Vorlage [.env.example](.env.example) enthält
+einen Platzhalter; `install.sh` fragt die Keys optional ab. Für einen Webhook
+reicht ein Key. Die Signatur wird wie in Alchemys
+[Webhook-Dokumentation](https://www.alchemy.com/docs/reference/notify-api-quickstart)
+beschrieben geprüft:
+
+```text
+ALCHEMY_WEBHOOK_SIGNING_KEYS=signierschluessel_1,signierschluessel_2
 ```
 
-Bei der Installation mit `install.sh` kann der Pool-Monitor separat als
-systemd-Dienst ausgewählt werden. Er lässt sich auch nachträglich installieren
-und aktivieren:
+Die GraphQL-Query für eine Chain kannst du aus `monitor/pools` generieren:
 
 ```sh
-sudo ./install-systemd.sh --pool-monitor
+.venv/bin/python monitor/generate_alchemy_query.py arbitrum
 ```
 
-Dafür müssen `monitor/pools`, `monitor/telegram.conf` und die RPC-Zugangsdaten
-bereits eingerichtet sein. Um den installierten Dienst später erneut zu
-aktivieren oder zu deaktivieren:
+Kopiere die Ausgabe in Alchemys Custom-Webhook-Konfiguration. Der Generator
+nimmt alle Uniswap-V3-Pools der gewählten Chain auf und bricht mit einer
+Fehlermeldung ab, falls dort andere Protokolle oder Versionen eingetragen sind.
+Nach Änderungen an `monitor/pools` musst du die Query neu generieren und bei
+Alchemy aktualisieren; die Query wird nicht automatisch übertragen.
+
+Bewahre den Schlüssel vertraulich auf und committe die `.env` nicht. Installiere
+und starte den Empfänger anschließend:
 
 ```sh
-sudo systemctl enable --now lp-dashboard-pool-monitor.service
-sudo systemctl disable --now lp-dashboard-pool-monitor.service
+sudo ./install-systemd.sh --webhook-receiver
 ```
 
-Status und Protokoll lassen sich so prüfen:
+Falls der alte Polling-Dienst noch aus einer früheren Installation aktiv ist,
+entferne ihn einmalig wie in
+[systemd/README.md](systemd/README.md#remove-legacy-polling-unit) beschrieben.
+
+Der Empfänger lauscht nur auf `127.0.0.1:8001`; Apache stellt die öffentliche
+HTTPS-URL `https://hooks.example.com/alchemy/arbitrum` bereit. Er führt keine
+Polling-Abfragen aus. Die Pool-Metadaten werden beim ersten Webhook mit Logs
+für eine Chain per RPC geladen und für die Laufzeit des Dienstes im Speicher
+gehalten.
+Verarbeitete Logs werden unter
+`~/.local/state/lp-dashboard/webhook.sqlite3` gespeichert, damit Alchemy-
+Wiederholungen keine doppelten Benachrichtigungen auslösen. Status und Logs:
 
 ```sh
-sudo systemctl status lp-dashboard-pool-monitor.service
-sudo journalctl -u lp-dashboard-pool-monitor.service --since today
+sudo systemctl status lp-dashboard-webhook.service
+sudo journalctl -u lp-dashboard-webhook.service --since today
 ```
-
-Deaktivieren stoppt den Dienst und verhindert seinen Start beim Systemstart;
-die Unit-Datei bleibt installiert.
 
 ## Kursdaten und Datenhinweise
 

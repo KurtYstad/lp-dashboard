@@ -8,7 +8,7 @@ SERVICE_USER="${LP_DASHBOARD_USER:-${SUDO_USER:-}}"
 INSTALL_MODE="all"
 
 if (( $# > 1 )); then
-    echo "Usage: $0 [--dashboard-only|--pool-monitor]" >&2
+    echo "Usage: $0 [--dashboard-only|--webhook-receiver]" >&2
     exit 2
 fi
 
@@ -18,11 +18,11 @@ case "${1:-}" in
     --dashboard-only)
         INSTALL_MODE="dashboard-only"
         ;;
-    --pool-monitor)
-        INSTALL_MODE="pool-monitor"
+    --webhook-receiver)
+        INSTALL_MODE="webhook-receiver"
         ;;
     *)
-        echo "Usage: $0 [--dashboard-only|--pool-monitor]" >&2
+        echo "Usage: $0 [--dashboard-only|--webhook-receiver]" >&2
         exit 2
         ;;
 esac
@@ -56,7 +56,7 @@ if [[ ! -x "$PROJECT_DIR/.venv/bin/python" ]]; then
     echo "Python environment not found under $PROJECT_DIR/.venv/bin." >&2
     exit 1
 fi
-if [[ "$INSTALL_MODE" != "pool-monitor" && ! -x "$PROJECT_DIR/.venv/bin/uvicorn" ]]; then
+if [[ ! -x "$PROJECT_DIR/.venv/bin/uvicorn" ]]; then
     echo "Uvicorn not found under $PROJECT_DIR/.venv/bin." >&2
     exit 1
 fi
@@ -65,6 +65,27 @@ if ! command -v systemctl >/dev/null 2>&1; then
     echo "systemctl was not found." >&2
     exit 1
 fi
+
+has_webhook_signing_key() {
+    local env_file="$1"
+    [[ -s "$env_file" ]] || return 1
+    "$PROJECT_DIR/.venv/bin/python" - "$env_file" <<'PY'
+import sys
+from pathlib import Path
+
+for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+    key, separator, value = line.partition("=")
+    if key.strip() in {
+        "ALCHEMY_WEBHOOK_SIGNING_KEYS",
+        "ALCHEMY_WEBHOOK_SIGNING_KEY",
+    } and separator:
+        for signing_key in value.strip().strip("'\"").split(","):
+            signing_key = signing_key.strip()
+            if signing_key and not signing_key.startswith("replace_with_"):
+                raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
 
 NOTIFY_UNITS=(
     lp-dashboard-notify-uniswap-arbitrum
@@ -96,18 +117,24 @@ NOTIFY_SCRIPTS=(
     notify/uniswap/total/monthly.py
 )
 
-if [[ "$INSTALL_MODE" == "pool-monitor" ]]; then
+if [[ "$INSTALL_MODE" == "webhook-receiver" ]]; then
     for path in \
-        "$PROJECT_DIR/monitor/monitor.py" \
+        "$PROJECT_DIR/monitor/webhook.py" \
         "$PROJECT_DIR/monitor/pools" \
         "$PROJECT_DIR/monitor/telegram.conf" \
-        "$SYSTEMD_SOURCE_DIR/lp-dashboard-pool-monitor.service"
+        "$SYSTEMD_SOURCE_DIR/lp-dashboard-webhook.service"
     do
         if [[ ! -s "$path" ]]; then
-            echo "Required pool-monitor file is missing or empty: $path" >&2
+            echo "Required webhook-receiver file is missing or empty: $path" >&2
             exit 1
         fi
     done
+    if ! has_webhook_signing_key "$PROJECT_DIR/.env" &&
+        ! has_webhook_signing_key "$PROJECT_DIR/monitor/.env"
+    then
+        echo "Configure Alchemy webhook signing keys in .env first." >&2
+        exit 1
+    fi
 elif [[ ! -f "$SYSTEMD_SOURCE_DIR/lp-dashboard-web.service" ]]; then
     echo "Unit file not found: $SYSTEMD_SOURCE_DIR/lp-dashboard-web.service" >&2
     exit 1
@@ -175,11 +202,11 @@ install_unit() {
     fi
 }
 
-if [[ "$INSTALL_MODE" == "pool-monitor" ]]; then
-    install_unit lp-dashboard-pool-monitor.service
+if [[ "$INSTALL_MODE" == "webhook-receiver" ]]; then
+    install_unit lp-dashboard-webhook.service
     systemctl daemon-reload
-    systemctl enable --now lp-dashboard-pool-monitor.service
-    echo "Installed and enabled the Uniswap pool trade monitor for $SERVICE_USER."
+    systemctl enable --now lp-dashboard-webhook.service
+    echo "Installed and enabled the Alchemy webhook receiver for $SERVICE_USER."
     exit 0
 fi
 

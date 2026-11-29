@@ -73,27 +73,39 @@ timers), use:
 sudo ./install-systemd.sh --dashboard-only
 ```
 
-The Uniswap pool trade monitor is separate from the periodic timers and can be
-installed and enabled on its own:
+### Remove legacy polling unit
+
+Older versions could install `lp-dashboard-pool-monitor.service`. It polled
+blocks over RPC; there was no separate pool-monitor timer. If the service is
+still installed, remove it once:
 
 ```sh
-sudo ./install-systemd.sh --pool-monitor
-```
-
-This mode installs only `lp-dashboard-pool-monitor.service`; it does not
-install the dashboard or other timers. It requires a non-empty
-`monitor/pools`, `monitor/telegram.conf`, and the configured RPC credentials.
-To enable or disable the service later:
-
-```sh
-sudo systemctl enable --now lp-dashboard-pool-monitor.service
 sudo systemctl disable --now lp-dashboard-pool-monitor.service
+sudo rm -f /etc/systemd/system/lp-dashboard-pool-monitor.service
+sudo systemctl daemon-reload
 ```
+
+The positions, Notify, and backup timers are independent and remain installed.
+
+### Alchemy webhook receiver
+
+The Alchemy webhook receiver can be installed separately. Configure
+all active webhook signing keys, comma-separated, using
+`ALCHEMY_WEBHOOK_SIGNING_KEYS` in the project-root `.env` before starting it.
+The installer and receiver also accept the legacy singular
+`ALCHEMY_WEBHOOK_SIGNING_KEY` in `.env` or `monitor/.env`:
+
+```sh
+sudo ./install-systemd.sh --webhook-receiver
+```
+
+It listens on `127.0.0.1:8001`; Apache can proxy the public webhook URL to this
+local service.
 
 If running as root without `SUDO_USER`, pass the project owner's account:
 
 ```sh
-LP_DASHBOARD_USER=your_linux_user ./install-systemd.sh --pool-monitor
+LP_DASHBOARD_USER=your_linux_user ./install-systemd.sh --webhook-receiver
 ```
 
 When invoking it from a root shell without `SUDO_USER`, specify the account

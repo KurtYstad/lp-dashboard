@@ -10,7 +10,6 @@ TMP_ADMIN_CNF="$(mktemp)"
 TMP_PENDING="$(mktemp)"
 DB_ADMIN_MODE=""
 INSTALL_SYSTEMD="no"
-INSTALL_POOL_MONITOR="no"
 DB_USER_VALUE=""
 DB_PASSWORD_VALUE=""
 DB_HOST_VALUE="localhost"
@@ -18,6 +17,7 @@ DB_PORT_VALUE="3306"
 DB_NAME_VALUE="lpdashboard"
 ALCHEMY_API_KEY_VALUE=""
 HELIUS_API_KEY_VALUE=""
+ALCHEMY_WEBHOOK_SIGNING_KEYS_VALUE=""
 CT_KEY_VALUE=""
 CT_SECRET_VALUE=""
 TELEGRAM_TOKEN_VALUE=""
@@ -234,6 +234,7 @@ configure_files() {
     DB_NAME_VALUE="$DB_NAME_VALUE" \
     ALCHEMY_API_KEY_VALUE="$ALCHEMY_API_KEY_VALUE" \
     HELIUS_API_KEY_VALUE="$HELIUS_API_KEY_VALUE" \
+    ALCHEMY_WEBHOOK_SIGNING_KEYS_VALUE="$ALCHEMY_WEBHOOK_SIGNING_KEYS_VALUE" \
     CT_KEY_VALUE="$CT_KEY_VALUE" \
     CT_SECRET_VALUE="$CT_SECRET_VALUE" \
     TELEGRAM_TOKEN_VALUE="$TELEGRAM_TOKEN_VALUE" \
@@ -259,6 +260,7 @@ env_files = {
         **database_keys,
         "ALCHEMY_API_KEY": "ALCHEMY_API_KEY_VALUE",
         "HELIUS_API_KEY": "HELIUS_API_KEY_VALUE",
+        "ALCHEMY_WEBHOOK_SIGNING_KEYS": "ALCHEMY_WEBHOOK_SIGNING_KEYS_VALUE",
         "ct_key": "CT_KEY_VALUE",
         "ct_secret": "CT_SECRET_VALUE",
     },
@@ -326,7 +328,12 @@ def quote_env(value):
 def write_config(template_name, destination_name, fields, file_format):
     template = project / template_name
     destination = project / destination_name
-    optional_fields = {"ct_key", "ct_secret", "AERO_STAKER_ADDRESS"}
+    optional_fields = {
+        "ct_key",
+        "ct_secret",
+        "AERO_STAKER_ADDRESS",
+        "ALCHEMY_WEBHOOK_SIGNING_KEYS",
+    }
     if destination.exists():
         print(f"Vorhandene Datei bleibt unverändert: {destination_name}")
         destination.chmod(0o600)
@@ -441,9 +448,6 @@ echo "Der Dashboard-Webdienst wird unabhängig von dieser Auswahl installiert un
 if confirm "Sollen zusätzlich die Monitoring- und Positionsimport-Timer über systemd installiert und aktiviert werden?"; then
     INSTALL_SYSTEMD="yes"
 fi
-if confirm "Soll der Uniswap-Pool-Trade-Monitor als systemd-Dienst installiert und aktiviert werden?"; then
-    INSTALL_POOL_MONITOR="yes"
-fi
 
 step "2/6: MariaDB bereitstellen"
 if ! mariadb_installed; then
@@ -557,6 +561,7 @@ step "4/6: API- und Telegram-Zugangsdaten abfragen"
 echo "Leere Eingaben werden übersprungen und am Ende mit dem jeweiligen Dateipfad aufgelistet."
 prompt_secret ALCHEMY_API_KEY_VALUE "Alchemy API Key (EVM-Netzwerke)"
 prompt_secret HELIUS_API_KEY_VALUE "Helius API Key (Solana)"
+prompt_secret ALCHEMY_WEBHOOK_SIGNING_KEYS_VALUE "Alchemy Webhook Signing Keys, comma-separated (optional)"
 prompt_secret CT_KEY_VALUE "CoinTracking API Key (optional für Portfolio-Gesamtwert)"
 prompt_secret CT_SECRET_VALUE "CoinTracking API Secret (optional für Portfolio-Gesamtwert)"
 prompt_secret AERO_STAKER_ADDRESS_VALUE "Aerodrome Staker-Adresse (optional für Rewards)"
@@ -617,16 +622,6 @@ if [[ -n "$SYSTEMD_INSTALL_MODE" ]]; then
     sudo env LP_DASHBOARD_USER="$(id -un)" "$PROJECT_DIR/install-systemd.sh" "$SYSTEMD_INSTALL_MODE"
 else
     sudo env LP_DASHBOARD_USER="$(id -un)" "$PROJECT_DIR/install-systemd.sh"
-fi
-
-if [[ "$INSTALL_POOL_MONITOR" == "yes" ]]; then
-    if [[ ! -s "$PROJECT_DIR/monitor/pools" ]]; then
-        echo "Pool-Trade-Monitor wurde nicht installiert: monitor/pools ist leer oder fehlt. Nach dem Eintragen von Pools kannst du sudo ./install-systemd.sh --pool-monitor ausführen."
-    elif grep -Eq '^monitor/telegram\.conf: (token|chat_id)$|^\.env: ALCHEMY_API_KEY$' "$TMP_PENDING"; then
-        echo "Pool-Trade-Monitor wurde wegen fehlender Telegram- oder RPC-Zugangsdaten nicht installiert."
-    else
-        sudo env LP_DASHBOARD_USER="$(id -un)" "$PROJECT_DIR/install-systemd.sh" --pool-monitor
-    fi
 fi
 
 if [[ "$INSTALL_SYSTEMD" == "no" ]]; then

@@ -70,6 +70,7 @@ Wallet-Private-Keys benötigt.
 | --- | --- | --- |
 | **Alchemy API Key** ([Alchemy](https://www.alchemy.com/)) | EVM-RPC, unter anderem für Ethereum, Arbitrum, Polygon, Base, Optimism, Robinhood Chain und BNB Chain. Wird von Dashboard-Funktionen und den entsprechenden Notify- beziehungsweise Gesamtberichten genutzt. | `ALCHEMY_API_KEY` |
 | **Helius API Key** ([Helius](https://www.helius.dev/)) | Solana-Mainnet-RPC, insbesondere für Orca, Raydium, Positionsdetails und Gesamtberichte. | `HELIUS_API_KEY` |
+| **Alchemy Webhook Signing Keys** | Prüft eingehende Alchemy-Webhook-Signaturen. Ein Key pro aktivem Webhook, kommasepariert konfiguriert; nur für den optionalen Webhook-Empfänger erforderlich. | `ALCHEMY_WEBHOOK_SIGNING_KEYS` |
 | **CoinTracking API Key und Secret** | Liest CoinTracking-Bestände für den optionalen Portfolio-Gesamtwert. | `ct_key`, `ct_secret` |
 | **Aerodrome Staker-Adresse** | Öffentliche Adresse, deren beanspruchbare Aerodrome-Rewards abgefragt werden. Sie ist keine geheime Zugangsinformation. | `AERO_STAKER_ADDRESS` |
 
@@ -82,6 +83,8 @@ vorgesehenen Konfigurationsdateien.
 CoinTracking-Zugangsdaten und die Aerodrome-Staker-Adresse sind optional. Ohne
 CoinTracking werden keine CoinTracking-Bestände in die Portfolio-Gesamtsumme
 einbezogen; ohne Staker-Adresse entfallen die betreffenden Aerodrome-Rewards.
+Die Alchemy Webhook Signing Keys werden nur benötigt, wenn der Webhook-
+Empfänger aktiviert wird.
 Kursdaten von Chainlink, DexScreener, Pyth oder Jupiter benötigen in der
 aktuellen Konfiguration keine zusätzlichen Zugangsdaten.
 

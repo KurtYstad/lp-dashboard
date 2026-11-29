@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 from __future__ import annotations
 
 import asyncio
@@ -7,8 +5,6 @@ import html
 import logging
 import os
 import sys
-import threading
-import time
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -26,20 +22,17 @@ load_dotenv(Path(__file__).with_name(".env"))
 
 from pricing import (  # noqa: E402
     DEXSCREENER_CHAIN_IDS,
-    RPC_URLS,
     get_token_usd_price,
-    get_web3_instance,
     normalize_chain,
 )
 
 import telegram_send  # noqa: E402
+from number_formatting import format_de_number  # noqa: E402
 
 POOL_FILE = Path(__file__).with_name("pools")
 TELEGRAM_CONF = Path(os.getenv("TELEGRAM_CONF", "telegram.conf"))
 if not TELEGRAM_CONF.is_absolute():
     TELEGRAM_CONF = Path(__file__).parent / TELEGRAM_CONF
-POLL_INTERVAL = 60
-MAX_BLOCK_RANGE = 10
 V4_POOL_MANAGER = "0x000000000004444c5dc75cB358380D2e3dE08A90"
 WRAPPED_NATIVE = {
     "eth": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
@@ -49,16 +42,10 @@ WRAPPED_NATIVE = {
     "polygon": "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619",
 }
 
-V2_SWAP_TOPIC = Web3.to_hex(
-    Web3.keccak(text="Swap(address,uint256,uint256,uint256,uint256,address)")
-)
 V3_SWAP_TOPIC = Web3.to_hex(
     Web3.keccak(text="Swap(address,address,int256,int256,uint160,uint128,int24)")
 )
-V4_SWAP_TOPIC = Web3.to_hex(
-    Web3.keccak(text="Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)")
-)
-logger = logging.getLogger("pool-monitor")
+logger = logging.getLogger("pool-events")
 
 
 @dataclass(frozen=True)
@@ -163,14 +150,9 @@ def token_details(w3: Web3, chain: str, address: str) -> Token:
 
 
 class ProtocolHandler:
-    """Protocol-specific log discovery and decoding interface."""
+    """Protocol-specific pool preparation and event decoding interface."""
 
     def prepare(self, w3: Web3, pools: list[Pool]) -> list[Pool]:
-        raise NotImplementedError
-
-    def get_logs(
-        self, w3: Web3, pools: list[Pool], from_block: int, to_block: int
-    ) -> list[dict[str, Any]]:
         raise NotImplementedError
 
     def decode_trade(self, log: dict[str, Any], pool: Pool) -> Trade | None:
@@ -260,34 +242,6 @@ class UniswapHandler(ProtocolHandler):
             for address in sorted((token0, token1), key=lambda value: int(value, 16))
         )
 
-    def get_logs(
-        self, w3: Web3, pools: list[Pool], from_block: int, to_block: int
-    ) -> list[dict[str, Any]]:
-        logs = []
-        for version in ("v2", "v3", "v4"):
-            version_pools = [pool for pool in pools if pool.version == version]
-            if not version_pools:
-                continue
-            if version == "v4":
-                params = {
-                    "address": Web3.to_checksum_address(V4_POOL_MANAGER),
-                    "topics": [
-                        V4_SWAP_TOPIC,
-                        [pool.address for pool in version_pools],
-                    ],
-                    "fromBlock": from_block,
-                    "toBlock": to_block,
-                }
-            else:
-                params = {
-                    "address": [pool.address for pool in version_pools],
-                    "topics": [V2_SWAP_TOPIC if version == "v2" else V3_SWAP_TOPIC],
-                    "fromBlock": from_block,
-                    "toBlock": to_block,
-                }
-            logs.extend(w3.eth.get_logs(params))
-        return logs
-
     def pool_for_log(self, log: dict[str, Any], pools_by_key: dict[str, Pool]) -> Pool | None:
         if log["address"].lower() == V4_POOL_MANAGER.lower():
             key = Web3.to_hex(log["topics"][1]).lower()
@@ -340,9 +294,11 @@ def notify_trade(pool: Pool, trade: Trade, log: dict[str, Any]) -> None:
     message = (
         "<b>Uniswap Trade</b>\n"
         f"{html.escape(pool.chain)} · {html.escape(pool.version or '')}\n"
-        f"Kauf: {trade.bought_amount:,.6g} {html.escape(trade.bought.symbol)}\n"
-        f"Verkauf: {trade.paid_amount:,.6g} {html.escape(trade.paid.symbol)}\n"
-        f"Gegenwert: ${usd_value:,.2f}\n"
+        f"Kauf: {format_de_number(trade.bought_amount, 6, significant=True)} "
+        f"{html.escape(trade.bought.symbol)}\n"
+        f"Verkauf: {format_de_number(trade.paid_amount, 6, significant=True)} "
+        f"{html.escape(trade.paid.symbol)}\n"
+        f"Gegenwert: <b>${format_de_number(usd_value, 2)}</b>\n"
         f"Pool: <code>{html.escape(pool.address)}</code>\n"
         f"Tx: <code>{html.escape(log['transactionHash'].hex())}</code>"
     )
@@ -355,107 +311,8 @@ def notify_trade(pool: Pool, trade: Trade, log: dict[str, Any]) -> None:
     )
 
 
-def watch_chain(chain: str, pools: list[Pool]) -> None:
-    rpc_url = os.getenv(f"RPC_URL_{chain.upper()}") or RPC_URLS.get(chain)
-    if not rpc_url:
-        raise ValueError(
-            f"No RPC endpoint for {chain}; configure ALCHEMY_API_KEY or RPC_URL_{chain.upper()}"
-        )
-    w3 = get_web3_instance(chain, rpc_url)
-    grouped: dict[str, list[Pool]] = {}
-    for pool in pools:
-        grouped.setdefault(pool.protocol, []).append(pool)
-
-    handlers: dict[str, ProtocolHandler] = {}
-    active_grouped: dict[str, list[Pool]] = {}
-    for protocol, protocol_pools in grouped.items():
-        handler_type = HANDLERS.get(protocol)
-        if handler_type is None:
-            raise ValueError(f"Unsupported protocol {protocol!r}")
-        handler = handler_type()
-        active_pools = handler.prepare(w3, protocol_pools)
-        if active_pools:
-            handlers[protocol] = handler
-            active_grouped[protocol] = active_pools
-
-    if not handlers:
-        raise RuntimeError(f"No valid pools configured on {chain}")
-    grouped = active_grouped
-
-    pools_by_key = {pool_key(pool): pool for protocol_pools in grouped.values() for pool in protocol_pools}
-    active_pool_count = len(pools_by_key)
-    last_block = w3.eth.block_number
-    sent_events: dict[str, int] = {}
-    logger.info(
-        "Monitoring %d pool(s) on %s from block %d",
-        active_pool_count,
-        chain,
-        last_block,
-    )
-
-    while True:
-        try:
-            head = w3.eth.block_number
-            start = last_block + 1
-            while start <= head:
-                end = min(start + MAX_BLOCK_RANGE - 1, head)
-                for protocol, handler in handlers.items():
-                    for log in handler.get_logs(w3, grouped[protocol], start, end):
-                        pool = handler.pool_for_log(log, pools_by_key)
-                        if pool is None:
-                            continue
-                        event_key = f"{log['transactionHash'].hex()}:{log['logIndex']}"
-                        if event_key in sent_events:
-                            continue
-                        trade = handler.decode_trade(log, pool)
-                        if trade is not None:
-                            notify_trade(pool, trade, log)
-                            sent_events[event_key] = int(log["blockNumber"])
-                last_block = end
-                start = end + 1
-                cutoff = last_block - 1_000
-                sent_events = {
-                    event: block for event, block in sent_events.items() if block >= cutoff
-                }
-        except Exception:
-            logger.exception("Monitoring %s failed; retrying without advancing block", chain)
-        time.sleep(POLL_INTERVAL)
-
-
-def run_chain(chain: str, pools: list[Pool]) -> None:
-    while True:
-        try:
-            watch_chain(chain, pools)
-        except Exception:
-            logger.exception("Could not start monitoring %s; retrying in 10 seconds", chain)
-            time.sleep(10)
-
-
-def main() -> None:
-    logging.basicConfig(
-        level=os.getenv("LOG_LEVEL", "INFO").upper(),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-    if not TELEGRAM_CONF.is_file():
-        raise FileNotFoundError(f"Telegram config not found: {TELEGRAM_CONF}")
-    pools = load_pools()
-    pools_by_chain: dict[str, list[Pool]] = {}
-    for pool in pools:
-        pools_by_chain.setdefault(pool.chain, []).append(pool)
-    threads = [
-        threading.Thread(
-            target=run_chain,
-            args=(chain, chain_pools),
-            name=f"monitor-{chain}",
-            daemon=True,
-        )
-        for chain, chain_pools in pools_by_chain.items()
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-
-
 if __name__ == "__main__":
-    main()
+    raise SystemExit(
+        "Polling was removed. Install the Alchemy webhook receiver with "
+        "./install-systemd.sh --webhook-receiver."
+    )
