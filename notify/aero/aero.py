@@ -800,8 +800,6 @@ def calculate_fee_summary(cursor, snapshot: PositionSnapshot) -> FeeSummary | No
 
     dates = [row[0] for row in rows]
     prices = [safe_decimal(row[7]) for row in rows]
-    fees_0 = [safe_decimal(row[5]) for row in rows]
-    fees_1 = [safe_decimal(row[6]) for row in rows]
     token_0 = rows[-1][1]
     token_1 = rows[-1][2]
     symbol_0 = rows[-1][3]
@@ -810,13 +808,24 @@ def calculate_fee_summary(cursor, snapshot: PositionSnapshot) -> FeeSummary | No
     hourly_fee_values = []
     reward_deltas = []
     reward_hour_values = []
+    hourly_raw_deltas_0 = []
+    hourly_raw_deltas_1 = []
     for previous, current in zip(rows, rows[1:]):
-        delta_0 = safe_decimal(current[5]) - safe_decimal(previous[5])
-        delta_1 = safe_decimal(current[6]) - safe_decimal(previous[6])
-        reward_delta = max(
-            Decimal(0),
-            safe_decimal(current[10]) - safe_decimal(previous[10]),
+        previous_0 = safe_decimal(previous[5])
+        current_0 = safe_decimal(current[5])
+        previous_1 = safe_decimal(previous[6])
+        current_1 = safe_decimal(current[6])
+        delta_0 = current_0 - previous_0 if current_0 >= previous_0 else current_0
+        delta_1 = current_1 - previous_1 if current_1 >= previous_1 else current_1
+        previous_reward = safe_decimal(previous[10])
+        current_reward = safe_decimal(current[10])
+        reward_delta = (
+            current_reward - previous_reward
+            if current_reward >= previous_reward
+            else current_reward
         )
+        hourly_raw_deltas_0.append(delta_0)
+        hourly_raw_deltas_1.append(delta_1)
         reward_usd = reward_delta * safe_decimal(current[11])
         reward_deltas.append(reward_delta)
         reward_hour_values.append(reward_usd)
@@ -827,14 +836,10 @@ def calculate_fee_summary(cursor, snapshot: PositionSnapshot) -> FeeSummary | No
         )
 
     fee_last_hour = hourly_fee_values[-1]
-    fee_last_day = (
-        (fees_0[-1] - fees_0[0]) * snapshot.quote_0
-        + (fees_1[-1] - fees_1[0]) * snapshot.quote_1
-        + sum(reward_hour_values, Decimal(0))
-    )
+    fee_last_day = sum(hourly_fee_values, Decimal(0))
 
-    raw_delta_0 = fees_0[-1] - fees_0[-2]
-    raw_delta_1 = fees_1[-1] - fees_1[-2]
+    raw_delta_0 = hourly_raw_deltas_0[-1]
+    raw_delta_1 = hourly_raw_deltas_1[-1]
     reward_last_hour = reward_deltas[-1] if reward_deltas else Decimal(0)
     reward_hour_usd = reward_hour_values[-1] if reward_hour_values else Decimal(0)
     unsupported_valuation = snapshot.valuation_source.startswith("unsupported")

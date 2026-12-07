@@ -599,10 +599,7 @@ def calculate_fee_summary(cursor, pos_id: int, symbol0: str, symbol1: str, symbo
     
     dates = [row[0] for row in rows]
     prices = [Decimal(str(row[13])) if row[13] else Decimal(0) for row in rows]  # current_price
-    fees_0 = [Decimal(str(row[5])) if row[5] else Decimal(0) for row in rows]  # fee_0
-    fees_1 = [Decimal(str(row[6])) if row[6] else Decimal(0) for row in rows]  # fee_1
-    fees_2 = [Decimal(str(row[11])) if row[11] else Decimal(0) for row in rows]  # fee_2
-    
+
     # USD prices per token (use last snapshot for current rates)
     quote_0 = Decimal(str(rows[-1][7])) if rows[-1][7] else Decimal(0)  # quote_0
     quote_1 = Decimal(str(rows[-1][8])) if rows[-1][8] else Decimal(0)  # quote_1
@@ -610,10 +607,27 @@ def calculate_fee_summary(cursor, pos_id: int, symbol0: str, symbol1: str, symbo
     
     # Calculate hourly fee values (deltas in USD)
     hourly_fee_values = []
-    for i, (previous, current) in enumerate(zip(rows, rows[1:])):
-        delta_0 = Decimal(str(current[5])) - Decimal(str(previous[5])) if previous[5] and current[5] else Decimal(0)
-        delta_1 = Decimal(str(current[6])) - Decimal(str(previous[6])) if previous[6] and current[6] else Decimal(0)
-        delta_2 = Decimal(str(current[11])) - Decimal(str(previous[11])) if previous[11] and current[11] else Decimal(0)
+    hourly_raw_deltas_0 = []
+    hourly_raw_deltas_1 = []
+    hourly_raw_deltas_2 = []
+    for previous, current in zip(rows, rows[1:]):
+        deltas = []
+        for previous_fee, current_fee in (
+            (previous[5], current[5]),
+            (previous[6], current[6]),
+            (previous[11], current[11]),
+        ):
+            previous_amount = Decimal(str(previous_fee or 0))
+            current_amount = Decimal(str(current_fee or 0))
+            deltas.append(
+                current_amount - previous_amount
+                if current_amount >= previous_amount
+                else current_amount
+            )
+        delta_0, delta_1, delta_2 = deltas
+        hourly_raw_deltas_0.append(delta_0)
+        hourly_raw_deltas_1.append(delta_1)
+        hourly_raw_deltas_2.append(delta_2)
         
         quote_0_current = Decimal(str(current[7])) if current[7] else Decimal(0)
         quote_1_current = Decimal(str(current[8])) if current[8] else Decimal(0)
@@ -623,13 +637,13 @@ def calculate_fee_summary(cursor, pos_id: int, symbol0: str, symbol1: str, symbo
         hourly_fee_values.append(hourly_value)
     
     # Raw deltas from last to previous snapshot (for individual tokens last hour)
-    raw_delta_0 = fees_0[-1] - fees_0[-2] if len(fees_0) >= 2 else Decimal(0)
-    raw_delta_1 = fees_1[-1] - fees_1[-2] if len(fees_1) >= 2 else Decimal(0)
-    raw_delta_2 = fees_2[-1] - fees_2[-2] if len(fees_2) >= 2 else Decimal(0)
+    raw_delta_0 = hourly_raw_deltas_0[-1] if hourly_raw_deltas_0 else Decimal(0)
+    raw_delta_1 = hourly_raw_deltas_1[-1] if hourly_raw_deltas_1 else Decimal(0)
+    raw_delta_2 = hourly_raw_deltas_2[-1] if hourly_raw_deltas_2 else Decimal(0)
     
     # Fee values
     fee_last_hour = hourly_fee_values[-1] if hourly_fee_values else Decimal(0)
-    fee_last_day = (fees_0[-1] - fees_0[0]) * quote_0 + (fees_1[-1] - fees_1[0]) * quote_1 + (fees_2[-1] - fees_2[0]) * quote_2
+    fee_last_day = sum(hourly_fee_values, Decimal(0))
     
     return {
         "pos_id": pos_id,

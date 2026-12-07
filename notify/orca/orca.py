@@ -404,27 +404,32 @@ def calculate_fee_summary(cursor, snapshot: PositionSnapshot) -> Optional[FeeSum
 
     dates = [row[0] for row in rows]
     prices = [safe_decimal(row[7]) for row in rows]
-    fees_0 = [safe_decimal(row[5]) for row in rows]
-    fees_1 = [safe_decimal(row[6]) for row in rows]
     token_0 = rows[-1][1]
     token_1 = rows[-1][2]
     symbol_0 = rows[-1][3]
     symbol_1 = rows[-1][4]
 
     hourly_fee_values = []
+    hourly_raw_deltas_0 = []
+    hourly_raw_deltas_1 = []
     for previous, current in zip(rows, rows[1:]):
-        delta_0 = safe_decimal(current[5]) - safe_decimal(previous[5])
-        delta_1 = safe_decimal(current[6]) - safe_decimal(previous[6])
-        hourly_fee_values.append(delta_0 * snapshot.quote_0 + delta_1 * snapshot.quote_1)
+        previous_0 = safe_decimal(previous[5])
+        current_0 = safe_decimal(current[5])
+        previous_1 = safe_decimal(previous[6])
+        current_1 = safe_decimal(current[6])
+        delta_0 = current_0 - previous_0 if current_0 >= previous_0 else current_0
+        delta_1 = current_1 - previous_1 if current_1 >= previous_1 else current_1
+        hourly_raw_deltas_0.append(delta_0)
+        hourly_raw_deltas_1.append(delta_1)
+        hourly_fee_values.append(
+            delta_0 * snapshot.quote_0 + delta_1 * snapshot.quote_1
+        )
 
     fee_last_hour = hourly_fee_values[-1] if hourly_fee_values else Decimal(0)
-    fee_last_day = (
-        (fees_0[-1] - fees_0[0]) * snapshot.quote_0
-        + (fees_1[-1] - fees_1[0]) * snapshot.quote_1
-    )
+    fee_last_day = sum(hourly_fee_values, Decimal(0))
 
-    raw_delta_0 = fees_0[-1] - fees_0[-2]
-    raw_delta_1 = fees_1[-1] - fees_1[-2]
+    raw_delta_0 = hourly_raw_deltas_0[-1] if hourly_raw_deltas_0 else Decimal(0)
+    raw_delta_1 = hourly_raw_deltas_1[-1] if hourly_raw_deltas_1 else Decimal(0)
     unsupported_valuation = snapshot.valuation_source.startswith("unsupported")
 
     if fee_last_day <= 0 and not unsupported_valuation:

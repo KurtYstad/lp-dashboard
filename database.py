@@ -58,6 +58,15 @@ class PositionPerformanceData(TypedDict):
     accrued_fees: list[CollectedFee]
 
 
+def snapshot_fee_delta(previous: object, current: object) -> Decimal:
+    """Ermittelt das positive Fee-Delta und behandelt Fee-Claims als Reset."""
+    previous_amount = Decimal(str(previous or 0))
+    current_amount = Decimal(str(current or 0))
+    if current_amount >= previous_amount:
+        return current_amount - previous_amount
+    return current_amount
+
+
 def _connect() -> mariadb.Connection:
     db_password = os.getenv("DB_PASSWORD")
     if not db_password:
@@ -122,6 +131,58 @@ def get_dashboard_dataframe() -> pd.DataFrame:
         try:
             cursor.execute(query)
             rows = cursor.fetchall()
+            existing_keys: set[tuple[str, str, str, str]] = set()
+            for timestamp, chain, pos_id, token_address, _token_symbol, _amount in rows:
+                existing_keys.add(
+                    (
+                        timestamp.strftime("%Y-%m-%d %H:00:00"),
+                        str(chain).lower(),
+                        str(pos_id),
+                        str(token_address).lower(),
+                    )
+                )
+
+            for table in ("arbitrum", "base", "ethereum", "polygon", "optimism", "robinhood"):
+                cursor.execute(
+                    f"""
+                    SELECT id, `date`, token_0, symbol_0, quote_0, fee_0,
+                           token_1, symbol_1, quote_1, fee_1
+                    FROM `{table}`
+                    WHERE `date` >= NOW() - INTERVAL 24 HOUR
+                    ORDER BY id ASC, `date` ASC
+                    """
+                )
+                snapshot_rows = cursor.fetchall()
+                snapshots_by_position: dict[str, list[tuple]] = {}
+                for row in snapshot_rows:
+                    snapshots_by_position.setdefault(str(row[0]), []).append(row)
+
+                for position_id, position_snapshots in snapshots_by_position.items():
+                    for previous, current in zip(position_snapshots, position_snapshots[1:]):
+                        for previous_fee, current_fee, token, symbol, quote in (
+                            (previous[5], current[5], current[2], current[3], current[4]),
+                            (previous[9], current[9], current[6], current[7], current[8]),
+                        ):
+                            delta = snapshot_fee_delta(previous_fee, current_fee)
+                            if delta > 0 and token:
+                                key = (
+                                    current[1].strftime("%Y-%m-%d %H:00:00"),
+                                    table,
+                                    position_id,
+                                    str(token).lower(),
+                                )
+                                if key not in existing_keys:
+                                    existing_keys.add(key)
+                                    rows.append(
+                                        (
+                                            current[1],
+                                            table,
+                                            position_id,
+                                            str(token),
+                                            str(symbol or "Unbekannt"),
+                                            delta,
+                                        )
+                                    )
         finally:
             cursor.close()
     finally:
@@ -350,9 +411,9 @@ def get_position_hourly_fees(
     chain_values = chain_aliases.get(chain_key, (chain_key,))
     placeholders = ", ".join("?" for _ in chain_values)
     reward_columns = {
-        "aero": "`reward_token`, `reward_quote`",
-        "cake": "`token_2`, `quote_2`",
-    }.get(table, "NULL, NULL")
+        "aero": "`reward_token`, `reward_amount`, `reward_quote`",
+        "cake": "`token_2`, `fee_2`, `quote_2`",
+    }.get(table, "NULL, NULL, NULL")
 
     connection = _connect()
     try:
@@ -375,7 +436,8 @@ def get_position_hourly_fees(
             fee_rows = cursor.fetchall()
             cursor.execute(
                 f"""
-                SELECT `date`, `token_0`, `quote_0`, `token_1`, `quote_1`,
+                SELECT `date`, `token_0`, `symbol_0`, `fee_0`, `quote_0`,
+                       `token_1`, `symbol_1`, `fee_1`, `quote_1`,
                        {reward_columns}
                 FROM `{table}`
                 WHERE `id` = ?
@@ -387,7 +449,8 @@ def get_position_hourly_fees(
             snapshots = cursor.fetchall()
             cursor.execute(
                 f"""
-                SELECT `date`, `token_0`, `quote_0`, `token_1`, `quote_1`,
+                SELECT `date`, `token_0`, `symbol_0`, `fee_0`, `quote_0`,
+                       `token_1`, `symbol_1`, `fee_1`, `quote_1`,
                        {reward_columns}
                 FROM `{table}`
                 WHERE `id` = ?
@@ -418,13 +481,43 @@ def get_position_hourly_fees(
     for snapshot in snapshots:
         quotes = {}
         for token, quote in (
-            (snapshot[1], snapshot[2]),
-            (snapshot[3], snapshot[4]),
-            (snapshot[5], snapshot[6]),
+            (snapshot[1], snapshot[4]),
+            (snapshot[5], snapshot[8]),
+            (snapshot[9], snapshot[11]),
         ):
             if token and quote is not None:
                 quotes[token_key(token)] = Decimal(str(quote))
         snapshot_quotes.append((snapshot[0], quotes))
+
+    derived_tables = {
+        "arbitrum",
+        "base",
+        "ethereum",
+        "optimism",
+        "polygon",
+        "robinhood",
+    }
+    if table in derived_tables:
+        existing_fee_keys = {
+            (timestamp.strftime("%Y-%m-%d %H:00:00"), token_key(token))
+            for timestamp, token, _symbol, _amount in fee_rows
+        }
+        for previous, current in zip(snapshots, snapshots[1:]):
+            for previous_fee, current_fee, token, symbol in (
+                (previous[3], current[3], current[1], current[2]),
+                (previous[7], current[7], current[5], current[6]),
+            ):
+                delta = snapshot_fee_delta(previous_fee, current_fee)
+                if delta <= 0 or not token:
+                    continue
+                hour = current[0].strftime("%Y-%m-%d %H:00:00")
+                key = (hour, token_key(token))
+                if key not in existing_fee_keys:
+                    existing_fee_keys.add(key)
+                    fee_rows.append(
+                        (current[0], str(token), str(symbol or "Unbekannt"), delta)
+                    )
+        fee_rows.sort(key=lambda row: row[0])
 
     hourly_token_values: dict[tuple[str, str, str], Decimal] = {}
     unpriced_count = 0
