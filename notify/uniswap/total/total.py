@@ -348,20 +348,83 @@ def get_db_entries(cursor, connection, timestamp):
 
     rows = cursor.fetchall()
 
+    existing_keys = {
+        (
+            row_timestamp.strftime("%Y-%m-%d %H:00:00"),
+            str(chain).lower(),
+            str(pos_id),
+            str(token).lower(),
+        )
+        for _uid, pos_id, row_timestamp, token, _symbol, _fee, chain in rows
+    }
+    fee_entries = [
+        (token, symbol, fee, chain)
+        for _uid, _pos_id, _timestamp, token, symbol, fee, chain in rows
+    ]
+
+    for table in ("arbitrum", "base", "ethereum", "polygon", "optimism", "robinhood"):
+        cursor.execute(
+            f"""
+            SELECT id, `date`, token_0, symbol_0, quote_0, fee_0,
+                   token_1, symbol_1, quote_1, fee_1,
+                   DATE(`date`) = CURDATE() AS is_today
+            FROM `{table}`
+            WHERE `date` >= NOW() - INTERVAL 24 HOUR
+            ORDER BY id ASC, `date` ASC
+            """
+        )
+        snapshots = cursor.fetchall()
+        snapshots_by_position = defaultdict(list)
+        for snapshot in snapshots:
+            snapshots_by_position[str(snapshot[0])].append(snapshot)
+
+        for position_id, position_snapshots in snapshots_by_position.items():
+            for previous, current in zip(position_snapshots, position_snapshots[1:]):
+                if not current[10]:
+                    continue
+
+                for previous_fee, current_fee, token, symbol in (
+                    (previous[5], current[5], current[2], current[3]),
+                    (previous[9], current[9], current[6], current[7]),
+                ):
+                    if not token:
+                        continue
+
+                    previous_amount = Decimal(str(previous_fee or 0))
+                    current_amount = Decimal(str(current_fee or 0))
+                    delta = (
+                        current_amount - previous_amount
+                        if current_amount >= previous_amount
+                        else current_amount
+                    )
+                    if delta <= 0:
+                        continue
+
+                    key = (
+                        current[1].strftime("%Y-%m-%d %H:00:00"),
+                        table,
+                        position_id,
+                        str(token).lower(),
+                    )
+                    if key not in existing_keys:
+                        existing_keys.add(key)
+                        fee_entries.append(
+                            (str(token), str(symbol or "Unbekannt"), delta, table)
+                        )
+
     sums_of_token = defaultdict(lambda: {
         "symbol": None,
-        "chain": None,
         "fee": Decimal("0"),
     })
 
-    for uid, pos_id, timestamp, token, symbol, fee, chain in rows:
-        sums_of_token[token]["symbol"] = symbol
-        sums_of_token[token]["chain"] = chain
-        sums_of_token[token]["fee"] += fee
+    for token, symbol, fee, chain in fee_entries:
+        token_key = (token, chain)
+        sums_of_token[token_key]["symbol"] = symbol
+        sums_of_token[token_key]["fee"] += fee
 
     result = [
-        (token, data["symbol"], data["fee"], data["chain"])
-        for token, data in sums_of_token.items()
+        (token, data["symbol"], data["fee"], chain)
+        for (token, chain), data in sums_of_token.items()
     ]
 
     result.sort(key=itemgetter(1))
