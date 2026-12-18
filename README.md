@@ -306,9 +306,8 @@ gesendet werden.
 
 Das zentrale Uniswap-Skript wird vom Dashboard und von allen fünf zugehörigen
 systemd-Diensten verwendet. Es liest weiterhin die jeweilige Chain-Konfiguration
-aus `notify/uniswap/<chain>/`; die alten Chain-spezifischen Skripte bleiben
-vorerst als nicht mehr automatisch aufgerufene Legacy-Dateien erhalten. Im
-Prüfmodus schreibt das zentrale Skript weder Snapshots noch Telegram-Nachrichten.
+aus `notify/uniswap/<chain>`. Im Prüfmodus schreibt das zentrale Skript weder
+Snapshots noch Telegram-Nachrichten.
 
 Bei Uniswap muss die Chain angegeben werden. Eine einzelne Position kann
 zusätzlich über ihre ID und optional die Protokollversion `v3` oder `v4`
