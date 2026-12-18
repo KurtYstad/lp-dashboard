@@ -1,83 +1,111 @@
-# LP dashboard systemd services
+# systemd-Dienste des LP-Dashboards
 
-For a complete interactive installation, including the MariaDB restore,
-Python virtual environment, credentials, and timer setup, use
-[`install.sh`](../install.sh) from the project root. This document describes
-the systemd-specific installer and service behavior. The installer always
-enables the dashboard web service. A full installation also enables the
-periodic monitoring, positions-import, and database-backup timers.
+Für eine vollständige interaktive Installation einschließlich
+MariaDB-Wiederherstellung, Python-Umgebung, Zugangsdaten und Timer-Einrichtung
+verwende das [`install.sh`](../install.sh) im Projektverzeichnis. Dieses
+Dokument beschreibt den systemd-spezifischen Installer und das Verhalten der
+Dienste. Der Installer aktiviert immer den Dashboard-Webdienst. Bei einer
+vollständigen Installation werden außerdem die Timer für die regelmäßige
+Überwachung, den Positionsimport und die Datenbanksicherung aktiviert.
 
-The dashboard service runs Uvicorn on `127.0.0.1:8000` and restarts it if it
-exits. It is reachable locally on the server. It is not exposed directly to
-the network. For remote access, an example Apache reverse-proxy configuration
-with HTTPS and Basic Authentication is provided in
-[`apache-lp-dashboard.conf`](../apache-lp-dashboard.conf); setup instructions
-are in the root [README](../README.md#apache-reverse-proxy). The positions
-timer runs `positions.py` every five minutes. Completed positions are skipped;
-pending or incomplete positions are retried on later runs. Each run checks all
-configured source tables.
+Der Dashboard-Dienst startet Uvicorn unter `127.0.0.1:8000` und startet es bei
+einem Abbruch erneut. Er ist lokal auf dem Server erreichbar und wird nicht
+direkt im Netzwerk bereitgestellt. Für den Fernzugriff enthält
+[`apache-lp-dashboard.conf`](../apache-lp-dashboard.conf) eine beispielhafte
+Apache-Reverse-Proxy-Konfiguration mit HTTPS und HTTP-Basisauthentifizierung;
+die Einrichtung ist in der [README im Projektverzeichnis](../README.md#apache-reverse-proxy)
+beschrieben. Der Positionstimer führt `positions.py` alle fünf Minuten aus.
+Abgeschlossene Positionen werden übersprungen; ausstehende oder unvollständige
+Positionen werden bei späteren Durchläufen erneut verarbeitet. Jeder Durchlauf
+prüft alle konfigurierten Quelltabellen.
 
-## Requirements
+## Voraussetzungen
 
-- The project is deployed on Linux with systemd. The installer uses the
-  checkout directory as the project directory. Its absolute path must contain
-  only letters, digits, `/`, `.`, `_`, and `-`.
-- The service user owns or can read the project and its configuration files.
-- The virtual environment at `<project-dir>/.venv` has the application's
-  dependencies installed, including the `uvicorn` executable.
-- The root and per-script `.env` files contain database credentials and
-  required RPC/API configuration. Keep them private; credentials are
-  deliberately not copied into the systemd units.
-- `backup/.env` contains the database and FTP settings for the daily backup.
-  The backup service requires `mariadb-dump` and `curl`; its local SQL files
-  are written to `backup/` with private permissions.
-- The dashboard's on-demand portfolio summary also needs CoinTracking API
-  credentials named `ct_key` and `ct_secret` in `.env`. It reads balances only
-  when the summary is opened and caches them for one hour.
-- Trust Wallet logos are cached only for coins present in the portfolio, rather
-  than copying the full asset repository; Ethereum symbols take priority.
-- Each `telegram.conf` uses the `telegram-send` INI format with a `[telegram]`
-  section. Keep these files private; secret configuration files are excluded
-  from Git.
-- The service environment has the `telegram-send` package installed:
+- Das Projekt ist auf Linux mit systemd installiert. Der Installer verwendet
+  das Verzeichnis des ausgecheckten Projekts als Projektverzeichnis. Sein
+  absoluter Pfad darf nur Buchstaben, Ziffern, `/`, `.`, `_` und `-` enthalten.
+- Der Dienstbenutzer besitzt das Projekt und die Konfigurationsdateien oder
+  kann sie zumindest lesen.
+- In der virtuellen Umgebung unter `<project-dir>/.venv` sind die
+  Anwendungsabhängigkeiten einschließlich der ausführbaren Datei `uvicorn`
+  installiert.
+- Die `.env`-Dateien im Projektverzeichnis und in den Verzeichnissen der
+  einzelnen Skripte enthalten Datenbankzugangsdaten sowie die erforderliche
+  RPC-/API-Konfiguration. Bewahre sie geschützt auf; Zugangsdaten werden
+  absichtlich nicht in die systemd-Units übernommen.
+- `backup/.env` enthält die Datenbank- und FTP-Einstellungen für die tägliche
+  Sicherung. Der Sicherungsdienst benötigt `mariadb-dump` und `curl`; lokale
+  SQL-Dateien werden mit geschützten Berechtigungen in `backup/` abgelegt.
+- Für die Portfolio-Gesamtübersicht auf Abruf benötigt das Dashboard außerdem
+  die CoinTracking-API-Zugangsdaten `ct_key` und `ct_secret` in `.env`.
+  Kontostände werden nur beim Öffnen der Übersicht abgerufen und eine Stunde
+  zwischengespeichert.
+- Trust-Wallet-Logos werden nur für Coins im Portfolio zwischengespeichert,
+  statt das gesamte Asset-Repository zu kopieren. Ethereum-Symbole haben
+  Vorrang.
+- Jede `telegram.conf` verwendet das INI-Format von `telegram-send` mit einem
+  Abschnitt `[telegram]`. Bewahre diese Dateien geschützt auf; Dateien mit
+  vertraulicher Konfiguration sind von Git ausgeschlossen.
+- Die fünf Uniswap-Dienste verwenden gemeinsam `notify/uniswap/uniswap.py`
+  und übergeben die Blockchain mit `--chain`. Ihre `.env`-, `positions`- und
+  `telegram.conf`-Dateien verbleiben in den jeweiligen Verzeichnissen unter
+  `notify/uniswap/<chain>/`.
+- In der Dienstumgebung muss das Paket `telegram-send` installiert sein:
 
   ```sh
   PROJECT_DIR="$(pwd -P)"
   "$PROJECT_DIR/.venv/bin/python" -m pip install telegram-send
   ```
 
-- The importer sends a Telegram message after a new successful import, when an
-  existing incomplete row is successfully updated, and whenever an import
-  fails. Telegram delivery failures are logged and do not roll back database
-  writes.
+- Der Importer sendet eine Telegram-Nachricht nach einem neuen erfolgreichen
+  Import, nach der erfolgreichen Aktualisierung eines bereits vorhandenen
+  unvollständigen Datensatzes und bei jedem fehlgeschlagenen Import.
+  Zustellfehler von Telegram werden protokolliert und machen
+  Datenbankänderungen nicht rückgängig.
 
-## Install systemd services and timers
+## systemd-Dienste und Timer installieren
 
-The project-root `install-systemd.sh` renders the unit templates using the
-current project path and service user, installs and starts
-`lp-dashboard-web.service`, installs the Notify, positions, and database
-backup services and timers, and enables the timers. Run it from the deployed checkout:
+Das `install-systemd.sh` im Projektverzeichnis rendert die Unit-Vorlagen mit
+dem aktuellen Projektpfad und Dienstbenutzer, installiert und startet
+`lp-dashboard-web.service`, installiert die Benachrichtigungs-, Positions- und
+Datenbanksicherungsdienste samt Timern und aktiviert die Timer. Führe das
+Skript im ausgecheckten Projektverzeichnis aus:
 
 ```sh
 sudo ./install-systemd.sh
 ```
 
-For a full installation, missing per-script `positions` files are created
-empty before the timers start. Existing files are left untouched; add position
-IDs to these files or manage them through the dashboard.
+Bei einer vollständigen Installation werden fehlende `positions`-Dateien vor
+dem Start der Timer leer angelegt, darunter auch eine in jedem
+Uniswap-Blockchain-Verzeichnis. Vorhandene Dateien bleiben unverändert.
+Ergänze Positions-IDs in diesen Dateien oder verwalte sie über das Dashboard.
 
-To install only the dashboard service (without monitoring or positions-import
-timers), use:
+Um nur den Dashboard-Dienst ohne Überwachungs- und Positionsimport-Timer zu
+installieren, verwende:
 
 ```sh
 sudo ./install-systemd.sh --dashboard-only
 ```
 
-### Remove legacy polling unit
+Um nach einer Änderung des gemeinsamen Script-Pfads nur die fünf
+Uniswap-Service-Units zu aktualisieren, verwende:
 
-Older versions could install `lp-dashboard-pool-monitor.service`. It polled
-blocks over RPC; there was no separate pool-monitor timer. If the service is
-still installed, remove it once:
+```sh
+sudo ./install-systemd.sh --uniswap-only
+```
+
+Damit werden die installierten Dienstdefinitionen aktualisiert und systemd
+wird neu geladen. Dienste werden nicht neu gestartet und Timer weder geändert
+noch aktiviert. Bereits aktive Timer rufen die aktualisierten Units beim
+nächsten geplanten Lauf auf.
+
+<a id="remove-legacy-polling-unit"></a>
+### Veraltete Polling-Unit entfernen
+
+In älteren Versionen konnte `lp-dashboard-pool-monitor.service` installiert
+werden. Dieser Dienst fragte Blöcke über RPC ab; einen separaten
+Pool-Monitor-Timer gab es nicht. Falls der Dienst noch installiert ist,
+entferne ihn einmalig:
 
 ```sh
 sudo systemctl disable --now lp-dashboard-pool-monitor.service
@@ -85,71 +113,77 @@ sudo rm -f /etc/systemd/system/lp-dashboard-pool-monitor.service
 sudo systemctl daemon-reload
 ```
 
-The positions, Notify, and backup timers are independent and remain installed.
+Die Positions-, Benachrichtigungs- und Sicherungstimer sind davon unabhängig
+und bleiben installiert.
 
-### Alchemy webhook receiver
+### Alchemy-Webhook-Empfänger
 
-The Alchemy webhook receiver can be installed separately. Configure
-all active webhook signing keys, comma-separated, using
-`ALCHEMY_WEBHOOK_SIGNING_KEYS` in the project-root `.env` before starting it.
-The installer and receiver also accept the legacy singular
-`ALCHEMY_WEBHOOK_SIGNING_KEY` in `.env` or `monitor/.env`:
+Der Alchemy-Webhook-Empfänger kann separat installiert werden. Trage vor dem
+Start alle Signierschlüssel der aktiven Webhooks kommasepariert als
+`ALCHEMY_WEBHOOK_SIGNING_KEYS` in die `.env` im Projektverzeichnis ein.
+Installer und Empfänger akzeptieren außerdem den früher verwendeten einzelnen
+Schlüssel `ALCHEMY_WEBHOOK_SIGNING_KEY` in `.env` oder `monitor/.env`:
 
 ```sh
 sudo ./install-systemd.sh --webhook-receiver
 ```
 
-It listens on `127.0.0.1:8001`; Apache can proxy the public webhook URL to this
-local service.
+Der Empfänger lauscht auf `127.0.0.1:8001`; Apache kann die öffentliche
+Webhook-URL an diesen lokalen Dienst weiterleiten.
 
-If running as root without `SUDO_USER`, pass the project owner's account:
-
-```sh
-LP_DASHBOARD_USER=your_linux_user ./install-systemd.sh --webhook-receiver
-```
-
-When invoking it from a root shell without `SUDO_USER`, specify the account
-explicitly:
+Wenn du als `root` arbeitest und `SUDO_USER` nicht gesetzt ist, gib das
+Projektkonto an:
 
 ```sh
-LP_DASHBOARD_USER=your_linux_user ./install-systemd.sh
+LP_DASHBOARD_USER=mein_linux_benutzer ./install-systemd.sh --webhook-receiver
 ```
 
-Replace `your_linux_user` with the account that owns or can read the project.
+Wenn du das Skript aus einer Root-Shell ohne `SUDO_USER` startest, musst du
+das Konto ebenfalls ausdrücklich angeben:
 
-All modes require `.venv/bin/python`; the dashboard and full-install modes
-also require `.venv/bin/uvicorn`.
-Configure the per-script `.env`, `backup/.env`, `telegram.conf`, and
-`positions` files before the timers run. Service output is sent to journald
-rather than written to cron-style log files. The positions and database
-backup services and timers are installed and enabled along with the Notify
-timers when using the full installer.
+```sh
+LP_DASHBOARD_USER=mein_linux_benutzer ./install-systemd.sh
+```
 
-Optionally check the database/API setup without writing position rows:
+Ersetze `mein_linux_benutzer` durch das Konto, dem das Projekt gehört oder das
+darauf lesend zugreifen kann.
+
+Alle Installationsvarianten benötigen `.venv/bin/python`; Dashboard- und
+vollständige Installationen benötigen zusätzlich `.venv/bin/uvicorn`.
+Richte die `.env`-Dateien der Skripte, `backup/.env`, `telegram.conf` und
+`positions` ein, bevor die Timer laufen. Die Dienstausgaben werden im
+Journald statt in cron-ähnlichen Protokolldateien gespeichert. Bei Verwendung
+des vollständigen Installers werden die Positions- und
+Datenbanksicherungsdienste samt Timern gemeinsam mit den
+Benachrichtigungstimern installiert und aktiviert.
+
+Optional kannst du die Datenbank- und API-Konfiguration prüfen, ohne
+Positionsdatensätze zu schreiben:
 
 ```sh
 PROJECT_DIR="$(pwd -P)"
 "$PROJECT_DIR/.venv/bin/python" "$PROJECT_DIR/positions.py" --dry-run --limit 1
 ```
 
-Verify Telegram delivery separately:
+Prüfe die Telegram-Zustellung separat:
 
 ```sh
 PROJECT_DIR="$(pwd -P)"
 cd "$PROJECT_DIR"
-"$PROJECT_DIR/.venv/bin/python" -c 'from positions import _send_telegram_notification; _send_telegram_notification("LP positions Telegram test")'
+"$PROJECT_DIR/.venv/bin/python" -c 'from positions import _send_telegram_notification; _send_telegram_notification("LP-Dashboard: Telegram-Test für Positionsimport")'
 ```
 
-To run one positions import immediately:
+Um einen Positionsimport sofort auszuführen:
 
 ```sh
 sudo systemctl start lp-dashboard-positions.service
 ```
 
-After confirming the Notify timers work, remove the corresponding entries
-from the user's crontab to avoid duplicate runs.
+Nachdem die Benachrichtigungstimer funktionieren, entferne die entsprechenden
+Einträge aus der Crontab des Benutzers, damit die Aufgaben nicht doppelt
+ausgeführt werden.
 
-## Check status and logs
+## Status und Protokolle prüfen
 
 ```sh
 systemctl status lp-dashboard-web.service
@@ -164,23 +198,24 @@ systemctl list-timers 'lp-dashboard-notify-*'
 sudo journalctl -u lp-dashboard-notify-uniswap-arbitrum.service --since today
 ```
 
-The service exits unsuccessfully if any position in a run could not be
-imported; those rows remain incomplete and are retried on the next timer run.
-The timer continues to trigger future runs.
+Der Dienst wird mit einem Fehlerstatus beendet, wenn eine Position in einem
+Durchlauf nicht importiert werden konnte. Diese Datensätze bleiben
+unvollständig und werden beim nächsten Timerlauf erneut verarbeitet. Der Timer
+setzt seine regelmäßigen Läufe fort.
 
-To disable the periodic checks:
+Um die regelmäßigen Prüfungen zu deaktivieren:
 
 ```sh
 sudo systemctl disable --now lp-dashboard-positions.timer
 ```
 
-To disable the daily database backup:
+Um die tägliche Datenbanksicherung zu deaktivieren:
 
 ```sh
 sudo systemctl disable --now lp-dashboard-backup.timer
 ```
 
-To stop the dashboard service:
+Um den Dashboard-Dienst zu stoppen:
 
 ```sh
 sudo systemctl disable --now lp-dashboard-web.service

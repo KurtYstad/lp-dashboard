@@ -8,7 +8,7 @@ SERVICE_USER="${LP_DASHBOARD_USER:-${SUDO_USER:-}}"
 INSTALL_MODE="all"
 
 if (( $# > 1 )); then
-    echo "Usage: $0 [--dashboard-only|--webhook-receiver]" >&2
+    echo "Usage: $0 [--dashboard-only|--webhook-receiver|--uniswap-only]" >&2
     exit 2
 fi
 
@@ -21,8 +21,11 @@ case "${1:-}" in
     --webhook-receiver)
         INSTALL_MODE="webhook-receiver"
         ;;
+    --uniswap-only)
+        INSTALL_MODE="uniswap-only"
+        ;;
     *)
-        echo "Usage: $0 [--dashboard-only|--webhook-receiver]" >&2
+        echo "Usage: $0 [--dashboard-only|--webhook-receiver|--uniswap-only]" >&2
         exit 2
         ;;
 esac
@@ -56,7 +59,7 @@ if [[ ! -x "$PROJECT_DIR/.venv/bin/python" ]]; then
     echo "Python environment not found under $PROJECT_DIR/.venv/bin." >&2
     exit 1
 fi
-if [[ ! -x "$PROJECT_DIR/.venv/bin/uvicorn" ]]; then
+if [[ "$INSTALL_MODE" != "uniswap-only" && ! -x "$PROJECT_DIR/.venv/bin/uvicorn" ]]; then
     echo "Uvicorn not found under $PROJECT_DIR/.venv/bin." >&2
     exit 1
 fi
@@ -102,19 +105,38 @@ NOTIFY_UNITS=(
     lp-dashboard-notify-uniswap-total-monthly
 )
 
+UNISWAP_UNITS=(
+    lp-dashboard-notify-uniswap-arbitrum
+    lp-dashboard-notify-uniswap-ethereum
+    lp-dashboard-notify-uniswap-polygon
+    lp-dashboard-notify-uniswap-base
+    lp-dashboard-notify-uniswap-robinhood
+)
+
 NOTIFY_SCRIPTS=(
-    notify/uniswap/arbitrum/uniswap.py
-    notify/uniswap/ethereum/uniswap.py
-    notify/uniswap/polygon/uniswap.py
-    notify/uniswap/base/uniswap.py
+    notify/uniswap/uniswap.py
     notify/orca/orca.py
     notify/raydium/raydium.py
     notify/pancakeswap/cake.py
-    notify/uniswap/robinhood/uniswap.py
     notify/aero/aero.py
     notify/uniswap/total/total.py
     notify/uniswap/total/daily.py
     notify/uniswap/total/monthly.py
+)
+
+UNISWAP_CHAINS=(arbitrum ethereum polygon base robinhood)
+
+NOTIFY_POSITION_DIRS=(
+    notify/uniswap/arbitrum
+    notify/uniswap/ethereum
+    notify/uniswap/polygon
+    notify/uniswap/base
+    notify/uniswap/robinhood
+    notify/orca
+    notify/raydium
+    notify/pancakeswap
+    notify/aero
+    notify/uniswap/total
 )
 
 if [[ "$INSTALL_MODE" == "webhook-receiver" ]]; then
@@ -135,9 +157,34 @@ if [[ "$INSTALL_MODE" == "webhook-receiver" ]]; then
         echo "Configure Alchemy webhook signing keys in .env first." >&2
         exit 1
     fi
-elif [[ ! -f "$SYSTEMD_SOURCE_DIR/lp-dashboard-web.service" ]]; then
+elif [[ "$INSTALL_MODE" != "uniswap-only" &&
+    ! -f "$SYSTEMD_SOURCE_DIR/lp-dashboard-web.service" ]]; then
     echo "Unit file not found: $SYSTEMD_SOURCE_DIR/lp-dashboard-web.service" >&2
     exit 1
+fi
+
+if [[ "$INSTALL_MODE" == "uniswap-only" ]]; then
+    if [[ ! -f "$PROJECT_DIR/notify/uniswap/uniswap.py" ]]; then
+        echo "Central Uniswap script not found: $PROJECT_DIR/notify/uniswap/uniswap.py" >&2
+        exit 1
+    fi
+
+    for chain in "${UNISWAP_CHAINS[@]}"; do
+        chain_directory="$PROJECT_DIR/notify/uniswap/$chain"
+        for config in .env telegram.conf; do
+            if [[ ! -f "$chain_directory/$config" ]]; then
+                echo "Uniswap $chain configuration not found: $chain_directory/$config" >&2
+                exit 1
+            fi
+        done
+    done
+
+    for unit in "${UNISWAP_UNITS[@]}"; do
+        if [[ ! -f "$SYSTEMD_SOURCE_DIR/$unit.service" ]]; then
+            echo "Unit file not found: $SYSTEMD_SOURCE_DIR/$unit.service" >&2
+            exit 1
+        fi
+    done
 fi
 
 if [[ "$INSTALL_MODE" == "all" ]]; then
@@ -146,6 +193,16 @@ if [[ "$INSTALL_MODE" == "all" ]]; then
             echo "Notify script not found: $PROJECT_DIR/$script" >&2
             exit 1
         fi
+    done
+
+    for chain in "${UNISWAP_CHAINS[@]}"; do
+        chain_directory="$PROJECT_DIR/notify/uniswap/$chain"
+        for config in .env telegram.conf; do
+            if [[ ! -f "$chain_directory/$config" ]]; then
+                echo "Uniswap $chain configuration not found: $chain_directory/$config" >&2
+                exit 1
+            fi
+        done
     done
 
     for unit in "${NOTIFY_UNITS[@]}"; do
@@ -202,6 +259,15 @@ install_unit() {
     fi
 }
 
+if [[ "$INSTALL_MODE" == "uniswap-only" ]]; then
+    for unit in "${UNISWAP_UNITS[@]}"; do
+        install_unit "$unit.service"
+    done
+    systemctl daemon-reload
+    echo "Updated the five Uniswap service units; existing timers were left unchanged."
+    exit 0
+fi
+
 if [[ "$INSTALL_MODE" == "webhook-receiver" ]]; then
     install_unit lp-dashboard-webhook.service
     systemctl daemon-reload
@@ -220,8 +286,8 @@ if [[ "$INSTALL_MODE" == "dashboard-only" ]]; then
 fi
 
 SERVICE_GROUP="$(id -gn "$SERVICE_USER")"
-for script in "${NOTIFY_SCRIPTS[@]}"; do
-    position_file="$PROJECT_DIR/${script%/*}/positions"
+for directory in "${NOTIFY_POSITION_DIRS[@]}"; do
+    position_file="$PROJECT_DIR/$directory/positions"
     if [[ ! -e "$position_file" && ! -L "$position_file" ]]; then
         install -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0600 \
             /dev/null "$position_file"

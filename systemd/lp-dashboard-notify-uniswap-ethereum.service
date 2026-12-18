@@ -6,8 +6,8 @@ After=network-online.target
 [Service]
 Type=oneshot
 User=@SERVICE_USER@
-WorkingDirectory=@PROJECT_DIR@/notify/uniswap/ethereum
-ExecStart=@PROJECT_DIR@/.venv/bin/python -u @PROJECT_DIR@/notify/uniswap/ethereum/uniswap.py
+WorkingDirectory=@PROJECT_DIR@/notify/uniswap
+ExecStart=@PROJECT_DIR@/.venv/bin/python -u @PROJECT_DIR@/notify/uniswap/uniswap.py --chain ethereum
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 UMask=0077

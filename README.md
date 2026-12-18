@@ -298,30 +298,50 @@ gesendet werden.
 
 | Skript | Netzwerk / Protokoll | Berichtsinhalte |
 | --- | --- | --- |
-| `notify/uniswap/ethereum/uniswap.py` | Uniswap auf Ethereum | Positionskurs, Range, Fees und Verlauf |
-| `notify/uniswap/arbitrum/uniswap.py` | Uniswap auf Arbitrum | Positionskurs, Range, Fees und Verlauf |
-| `notify/uniswap/polygon/uniswap.py` | Uniswap auf Polygon | Positionskurs, Range, Fees und Verlauf |
-| `notify/uniswap/base/uniswap.py` | Uniswap auf Base | Positionskurs, Range, Fees und Verlauf |
-| `notify/uniswap/robinhood/uniswap.py` | Uniswap auf Robinhood Chain | Positionskurs, Range, Fees und Verlauf |
+| `notify/uniswap/uniswap.py` | Uniswap auf Ethereum, Arbitrum, Polygon, Base und Robinhood Chain | Positionskurs, Range, Fees und Verlauf |
 | `notify/aero/aero.py` | Aerodrome Slipstream auf Base | Fees und Rewards, Positionskurs, Range und Verlauf |
 | `notify/pancakeswap/cake.py` | PancakeSwap auf BNB Chain | Positionskurs, Range, Fees und Verlauf |
 | `notify/orca/orca.py` | Orca Whirlpools auf Solana | Positionskurs, Range, Fees und Verlauf |
 | `notify/raydium/raydium.py` | Raydium CLMM auf Solana | Positionskurs, Range, Fees und Verlauf |
 
-Alle neun Skripte können optional auf eine einzelne Position beschränkt werden,
-indem ihre ID als erstes Argument übergeben wird. Uniswap akzeptiert zusätzlich
-die Protokollversion `v3` oder `v4` als zweites Argument:
+Das zentrale Uniswap-Skript wird vom Dashboard und von allen fünf zugehörigen
+systemd-Diensten verwendet. Es liest weiterhin die jeweilige Chain-Konfiguration
+aus `notify/uniswap/<chain>/`; die alten Chain-spezifischen Skripte bleiben
+vorerst als nicht mehr automatisch aufgerufene Legacy-Dateien erhalten. Im
+Prüfmodus schreibt das zentrale Skript weder Snapshots noch Telegram-Nachrichten.
+
+Bei Uniswap muss die Chain angegeben werden. Eine einzelne Position kann
+zusätzlich über ihre ID und optional die Protokollversion `v3` oder `v4`
+ausgewählt werden:
 
 ```bash
-python notify/uniswap/ethereum/uniswap.py 12345 v3
-python notify/uniswap/ethereum/uniswap.py 12345
+python notify/uniswap/uniswap.py --chain ethereum 12345 v3
+python notify/uniswap/uniswap.py --chain ethereum 12345
+python notify/uniswap/uniswap.py --chain ethereum
 python notify/orca/orca.py <positionsadresse>
 ```
 
-Ohne ID werden weiterhin die Positionen aus `positions` verarbeitet. Bei
-Uniswap übernimmt eine ID ohne angegebene Version die Version aus `positions`,
-falls dort eindeutig hinterlegt; andernfalls wird die Version automatisch
-ermittelt. Die Version kann nur zusammen mit einer ID angegeben werden.
+Das zentrale Uniswap-Skript verlangt die Chain explizit. `--check` liest alle
+Positionen aus der jeweiligen Chain-Konfiguration, ermittelt oder prüft die
+Protokollversion und testet RPC- sowie Datenbankzugriff, ohne Daten zu ändern
+oder Notifies zu senden:
+
+```bash
+python notify/uniswap/uniswap.py --chain arbitrum --check
+python notify/uniswap/uniswap.py --chain ethereum --check 1378243 v3
+python notify/uniswap/uniswap.py --chain arbitrum --check 133308 v4
+```
+
+Ohne `--check` führt das zentrale Skript den normalen Snapshot- und
+Notify-Ablauf aus. Die systemd-Services verwenden für jede Chain dasselbe
+Skript und übergeben die jeweilige Chain mit `--chain`.
+
+Ohne Positions-ID werden die Positionen aus der `positions`-Datei der
+angegebenen Chain verarbeitet. Bei einer ID ohne angegebene Version übernimmt
+Uniswap die Version aus `positions`, falls dort eindeutig hinterlegt; andernfalls
+wird die Version automatisch ermittelt. Die Version kann nur zusammen mit einer
+ID angegeben werden. Auch das Dashboard verwendet diesen zentralen Aufruf, wenn
+eine Uniswap-Position hinzugefügt oder erneut abgefragt wird.
 Nach erfolgreicher Abfrage und Speicherung wird eine Position mit Liquidität
 `0` automatisch aus der jeweiligen Datei `positions` entfernt.
 

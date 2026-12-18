@@ -46,27 +46,27 @@ POSITION_NOTIFY_CONFIGS = {
     "uniswap_ethereum": (
         "Uniswap (Ethereum)",
         "ethereum",
-        "notify/uniswap/ethereum/uniswap.py",
+        "notify/uniswap/uniswap.py",
     ),
     "uniswap_arbitrum": (
         "Uniswap (Arbitrum)",
         "arbitrum",
-        "notify/uniswap/arbitrum/uniswap.py",
+        "notify/uniswap/uniswap.py",
     ),
     "uniswap_polygon": (
         "Uniswap (Polygon)",
         "polygon",
-        "notify/uniswap/polygon/uniswap.py",
+        "notify/uniswap/uniswap.py",
     ),
     "uniswap_base": (
         "Uniswap (Base)",
         "base",
-        "notify/uniswap/base/uniswap.py",
+        "notify/uniswap/uniswap.py",
     ),
     "uniswap_robinhood": (
         "Uniswap (Robinhood)",
         "robinhood",
-        "notify/uniswap/robinhood/uniswap.py",
+        "notify/uniswap/uniswap.py",
     ),
     "aero": ("Aerodrome (Base)", "aero", "notify/aero/aero.py"),
     "cake": ("PancakeSwap (BNB Chain)", "cake", "notify/pancakeswap/cake.py"),
@@ -355,8 +355,12 @@ async def _run_position_notifier(
     script: Path,
     position_id: str,
     version: str | None,
+    chain: str | None = None,
 ) -> tuple[int | None, bool]:
-    command = [sys.executable, str(script), position_id]
+    command = [sys.executable, str(script)]
+    if chain is not None:
+        command.extend(["--chain", chain])
+    command.append(position_id)
     if version is not None:
         command.append(version)
 
@@ -436,7 +440,8 @@ async def add_position(
         )
 
     script = APP_DIRECTORY / config[2]
-    positions_file = script.parent / "positions"
+    positions_directory = script.parent / config[1] if is_uniswap else script.parent
+    positions_file = positions_directory / "positions"
     try:
         was_added = _append_position_entry(
             positions_file,
@@ -464,6 +469,7 @@ async def add_position(
             script,
             position_id,
             version if is_uniswap else None,
+            config[1] if is_uniswap else None,
         )
     except OSError:
         logger.exception("Could not start position notifier %s", script)
